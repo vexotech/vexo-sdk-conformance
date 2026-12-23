@@ -23,13 +23,12 @@ There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
   doesn't use `/v1/capture` or `/v1/identify`, which take one message each. Scenario: `basic`.
 - **W2.** Every request carries `X-Api-Key: <the app's API key>`, `Content-Type: application/json`, and
   `User-Agent: vexo-<language>/<sdk version>`, for example `vexo-node/0.1.0`. Scenario: every scenario.
-- **W3.** `host` defaults to `https://api.vexo.co`. A trailing `/` on `host` is removed before the path is added.
-  A `host` that isn't an `http` or `https` URL isn't a network error (C7). That is a `host` whose scheme isn't `http`
-  or `https`, that has no host name, or whose port isn't a number from 0 to 65535 (`api.vexo.co`,
-  `ftp://api.vexo.co`, `http://api.vexo.co:99999`), or one that the SDK's HTTP library refuses to request, such as
-  one with a user name or password where the library refuses those. The SDK rejects it when the client is created
-  or, where it doesn't, reports each batch at once, with no retry and no change to the circuit breaker, in a message
-  that names the `host` setting.
+- **W3.** `host` defaults to `https://api.vexo.co`. Whitespace around `host` and a trailing `/` are removed before
+  the path is added. A `host` that isn't an `http` or `https` URL isn't a network error (C7). That is, a `host` whose
+  scheme isn't `http` or `https`, that has no host name, or whose port isn't a number from 0 to 65535
+  (`api.vexo.co`, `ftp://api.vexo.co`, `http://api.vexo.co:99999`), or one with a user name or password where the
+  SDK's HTTP library refuses those. The SDK rejects it when the client is created or, where it doesn't, reports each
+  batch at once, with no retry and no change to the circuit breaker, in a message that names the `host` setting.
 - **W4.** A request holds at most 500 messages. Scenario: every scenario.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
 - **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15. A `2xx` means the API

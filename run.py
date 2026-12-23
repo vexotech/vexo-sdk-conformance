@@ -44,7 +44,8 @@ def capture(i, **fields):
 class Run:
     """What one scenario produced: the mock's records and the driver's output."""
 
-    def __init__(self, state, lines, seconds, returncode, output):
+    def __init__(self, state, lines, seconds, returncode, output, host):
+        self.host = host  # the host the driver was given
         self.requests = state["requests"]
         self.stored = state["stored"]
         self.errors = [line for line in lines if line.get("type") == "error"]
@@ -304,25 +305,28 @@ def shutdown_backoff(run):
            "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
-@scenario(["C26"], [step for i in range(7) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+@scenario(["C26"], [step for i in range(9) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
           options={"maxRetries": 1},
-          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 307, "location": "/v1/batch"},
-                  {"status": 308, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}, {},
-                  {"status": 503, "retryAfter": 0, "count": 2}, {"status": 307, "location": "/v1/batch"},
-                  {"status": 500, "retryAfter": 0}])
+          faults=[{"status": status, "location": "/v1/batch"} for status in (301, 302, 303, 307, 308)]
+          + [{"status": 500, "retryAfter": 0}, {}, {"status": 503, "retryAfter": 0, "count": 2},
+             {"status": 307, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}])
 def no_redirect(run):
-    """A 301, a 307, and a 308 while the circuit is closed, and a 307 while it is open, each pointing at an address
-    that answers GET with 200, are reported with their status, not followed or retried, and don't change the circuit:
-    the batch after the 308 still gets its retry, and the batch after the second 307 gets the single attempt that the
-    circuit opened before it allows."""
+    """Each 3xx (301, 302, 303, 307, 308) while the circuit is closed, and a 307 while it is open, each pointing at
+    an address that answers GET with 200, is reported with its status, not followed or retried, and doesn't change
+    the circuit: the batch after the 308 still gets its retry, and the batch after the second 307 gets the single
+    attempt that the circuit opened before it allows."""
     methods = [(request["method"], request["status"]) for request in run.requests]
-    expect(methods == [("POST", 301), ("POST", 307), ("POST", 308), ("POST", 500), ("POST", 200), ("POST", 503),
-                       ("POST", 503), ("POST", 307), ("POST", 500)], "requests (method, status): %s", methods)
-    expect([error.get("status") for error in run.errors] == [301, 307, 308, 503, 307, 500], "errors: %s", run.errors)
-    redirects = [error["message"] for error in run.errors if error.get("status") in (301, 307, 308)]
+    expect(methods == [("POST", 301), ("POST", 302), ("POST", 303), ("POST", 307), ("POST", 308), ("POST", 500),
+                       ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 307), ("POST", 500)],
+           "requests (method, status): %s", methods)
+    expect([error.get("status") for error in run.errors] == [301, 302, 303, 307, 308, 503, 307, 500],
+           "errors: %s", run.errors)
+    # Without the host the driver was given, so a message that only quotes the request's URL doesn't pass.
+    redirects = [error["message"].replace(run.host, "") for error in run.errors
+                 if 300 <= (error.get("status") or 0) < 400]
     expect(all("host" in message.lower() for message in redirects), "expected messages that point at the host "
            "setting, got %s", redirects)
-    expect(run.stored_events() == ["event_3"], "stored: %s", run.stored_events())
+    expect(run.stored_events() == ["event_5"], "stored: %s", run.stored_events())
 
 
 @scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
@@ -408,7 +412,7 @@ def run_scenario(httpd, spec, driver, host, timeout):
             continue
         if isinstance(parsed, dict):
             lines.append(parsed)
-    return Run(httpd.api.state(), lines, seconds, proc.returncode, output)
+    return Run(httpd.api.state(), lines, seconds, proc.returncode, output, host)
 
 
 def main():
