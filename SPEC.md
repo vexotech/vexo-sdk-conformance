@@ -26,10 +26,10 @@ There are 60 requirements: W1-W6, M1-M11, A1-A18, C1-C25.
 - **W3.** `host` defaults to `https://api.vexo.co`. A trailing `/` on `host` is removed before the path is added.
 - **W4.** A request holds at most 500 messages. Scenario: every scenario.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
-- **W6.** The SDK reads the response body only on a `2xx` status, as the envelope in A15. A `2xx` means the API
-  accepted the batch, so a `2xx` body it can't parse (a proxy's page, say) counts as a success with nothing
-  dropped or failed: no retry and no error. Scenario: `unparseable_2xx`. A `2xx` whose body can't be read to its
-  end isn't a success; see C25.
+- **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15. A `2xx` means the API
+  accepted the batch, so a `2xx` body that is read to its end but isn't the envelope (a proxy's page, or bytes
+  that aren't UTF-8 JSON) counts as a success with nothing dropped or failed: no retry and no error. Scenario:
+  `unparseable_2xx`. A `2xx` whose body can't be read to its end isn't a success; see C25.
 
 ## Messages (M)
 
@@ -152,19 +152,20 @@ The API checks a request in this order and stops at the first failure. `server.p
   dropped; queued messages are kept. Scenario: `queue_full`.
 - **C6.** A batch takes messages in queue order: at most `flushAt` of them, and only as many as fit in one body
   under W5. One message is never split across requests. Scenarios: `batch_size`, `split_5mb`.
-- **C7.** A request that fails with a network error, a timeout, `429`, or `5xx` is retried, up to `maxRetries`
-  retries (`maxRetries + 1` attempts). Scenarios: `retry_same_message_id`, `backoff_5xx`.
+- **C7.** A request that fails with a network error or a timeout before its response headers arrive, or that gets
+  `429` or `5xx`, is retried, up to `maxRetries` retries (`maxRetries + 1` attempts). C25 covers a body that fails
+  after the headers. Scenarios: `retry_same_message_id`, `backoff_5xx`.
 - **C8.** The wait before retry `n` (0 for the first retry) is random in `[b/2, b]`, where
   `b = min(1 second x 2^n, 30 seconds)`. Scenario: `backoff_5xx`.
-- **C9.** When a retried response has a `Retry-After` header in seconds, the SDK waits that long instead of the
+- **C9.** When a retried `429` or `5xx` response has a `Retry-After` header in seconds, the SDK waits that long instead of the
   backoff, capped at 60 seconds. Scenario: `retry_after`.
 - **C10.** Any other `4xx` (including `400`, `401`, `406`, and `413`) isn't retried. The SDK reports it with the
   HTTP status and the batch's messages, and moves on to the next batch. Scenarios: `no_retry_on_4xx`,
   `bad_api_key`.
 - **C11.** A batch that still fails after its last retry is reported with the batch's messages, and with the
   HTTP status when there was a response, except a `2xx` whose body can't be read (C25).
-- **C12.** Each request is aborted after `timeout` and counts as a network error (C7), except that once a status
-  line other than `2xx` has arrived, a body read that times out leaves that status in charge (C25).
+- **C12.** Each request is aborted after `timeout` and counts as a network error (C7), or as C25 says once the
+  response headers have arrived.
 - **C13.** Circuit breaker: once a batch uses up its retries on network errors, `429`, or `5xx`, later batches
   get a single attempt each, until a request succeeds (any `2xx` whose body is read; see C25), which restores
   the normal retries.
@@ -188,22 +189,22 @@ The API checks a request in this order and stops at the first failure. `server.p
   and document `defer client.Close()` instead).
 - **C20.** The client is safe for concurrent callers. Where the runtime forks workers (gunicorn `--preload`,
   Celery prefork, Puma, Unicorn), the child starts its own sender after the fork.
-- **C21.** Error reports carry the affected messages and, when there is one, the HTTP status (C10, C11) or the
-  API's reason per message (C14, C15).
+- **C21.** Error reports carry the affected messages and the HTTP status when C10 or C11 gives one, or the API's
+  reason per message (C14, C15).
 - **C22.** Where the normal deployment has no long-lived process (PHP requests, serverless functions, edge
   runtimes), the README shows how to flush per request. The interval timer can be turned off there (C4).
 - **C23.** The SDK has no runtime dependencies unless the language lacks a standard HTTP client or JSON
   support; it documents any dependency it takes.
 - **C24.** Importing or loading the SDK has no side effects beyond defining it: no timers, threads, or exit
   hooks until a client is created.
-- **C25.** Once the status line arrives, the status decides, even when the body then breaks off, times out, or
-  can't be decoded:
-  - A `2xx` whose body can't be read counts as a network error (C7): its `dropped` and `failed` lists (A15) are
-    lost, so the SDK sends the batch again with the same messages and `messageId`s. The API stores a resent
-    capture once (A18), and a resent identify merges the same traits again. After the last retry the SDK reports
-    the batch without a status (C11), and the batch counts toward the circuit breaker like any network error
-    (C13). The report says that the API answered `2xx`, or keeps the read error, so a caller can tell that the
-    API may have stored the batch.
-  - Any other status keeps its meaning: a `4xx` is reported once with its status and doesn't affect the circuit
-    breaker (C10), and a `429` or `5xx` is retried as one, honoring `Retry-After` (C9), then reported with its
-    status (C11). A body read that times out doesn't turn it into a network error (C12).
+- **C25.** Once the response headers arrive, the status decides, even when the body then breaks off, times out, or
+  can't be decompressed (a broken `Content-Encoding`):
+  - A `2xx` whose body can't be read counts as a network error: its `dropped` and `failed` lists (A15) are lost,
+    so it is retried like any network error (C7, M4). The API stores a resent capture once (A18), and a resent
+    identify merges the same traits again. After the last retry the SDK reports the batch without a status
+    (C11), and the batch counts toward the circuit breaker like any network error (C13). The report says that
+    the API answered `2xx` and keeps the read error, so a caller can tell it from a request that never reached
+    the API.
+  - Any other status keeps its meaning: any other `4xx` is reported once with its status (C10) and neither opens
+    nor closes the circuit breaker (C13), and a `429` or `5xx` is retried as one, honoring `Retry-After` (C9),
+    then reported with its status (C11).
