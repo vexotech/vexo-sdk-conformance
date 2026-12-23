@@ -332,12 +332,23 @@ def no_redirect(run):
     expect(run.stored_events() == ["event_5"], "stored: %s", run.stored_events())
 
 
-@scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
-          faults=[{"status": 200, "body": "<html>ok</html>"}])
+@scenario(["C27"], [step for i in range(5) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+          options={"maxRetries": 1},
+          faults=[{"status": 503, "retryAfter": 0, "count": 2}, {"status": 200, "body": "<html>ok</html>"},
+                  {"status": 500, "retryAfter": 0}, {"status": 204, "body": ""}, {"status": 200, "body": ""}])
 def unparseable_2xx(run):
-    """A 200 whose body isn't the JSON envelope (a proxy page, say) still means accepted: no retry, no error."""
-    expect_requests(run, 1)
-    expect_no_errors(run)
+    """A 200 text/html page, sent while two 503s hold the circuit open, is reported with its status and a message
+    that points at the host setting, not retried, and leaves the circuit open: the 500 after it gets a single
+    attempt. A 204 and a 200 with an empty body count as delivered."""
+    statuses = [request["status"] for request in run.requests]
+    expect(statuses == [503, 503, 200, 500, 204, 200], "request statuses: %s", statuses)
+    expect([error.get("status") for error in run.errors] == [503, 200, 500], "errors: %s", run.errors)
+    # Without the name of the host the driver was given, as in no_redirect.
+    name = re.escape(urllib.parse.urlsplit(run.host).hostname or "")
+    pages = [re.sub(name, "", error["message"], flags=re.IGNORECASE) for error in run.errors
+             if error.get("status") == 200]
+    expect(all("host" in message.lower() for message in pages), "expected a message that points at the host "
+           "setting, got %s", pages)
 
 
 @scenario(["C13"], [capture(0), {"op": "flush"}, capture(1), {"op": "flush"}, capture(2), {"op": "flush"},

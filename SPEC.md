@@ -15,7 +15,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY mean what RFC 2119 says. "Report" 
 callback (`onError`, `on_error`, or the language's equivalent) and never throw or raise to the caller. A
 requirement that names a scenario is checked by `run.py`; the others are checked by each SDK's unit tests.
 
-There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
+There are 62 requirements: W1-W6, M1-M11, A1-A18, C1-C27.
 
 ## Wire format (W)
 
@@ -36,10 +36,9 @@ There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
   sends to it.
 - **W4.** A request holds at most 500 messages. Scenario: every scenario.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
-- **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15. A `2xx` means the API
-  accepted the batch, so a `2xx` body that is read to its end but isn't the envelope (a proxy's page, say, or
-  bytes the SDK can't decode as UTF-8) counts as a success with nothing dropped or failed: no retry and no error.
-  Scenario: `unparseable_2xx`. A `2xx` whose body can't be read to its end isn't a success; see C25.
+- **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15 and reads `dropped` and
+  `failed` from its `data`; a `data` that isn't an object counts as nothing dropped or failed. A `2xx` whose body
+  is read to its end but isn't the envelope is covered by C27; one whose body can't be read to its end, by C25.
 
 ## Messages (M)
 
@@ -231,3 +230,10 @@ The API checks a request in this order and stops at the first failure. `server.p
   `2xx` to that `GET` would count as delivered. It handles a `3xx` like a `4xx` (C10): it doesn't retry it; it
   reports it with the HTTP status and the batch's messages, in a report whose message says to check the `host`
   setting; and the `3xx` neither opens nor closes the circuit breaker (C13). Scenario: `no_redirect`.
+- **C27.** A `2xx` whose body isn't the API's envelope came from something else on the way to it (a proxy's or a
+  web server's page, say), which may or may not have passed the batch on. The API's every answer is a JSON object
+  with a `success` key (A15); the SDK checks only that, from the body alone, whatever its `Content-Type`, and an
+  empty body (a `204`, say) counts as delivered. The SDK handles any other `2xx` body, bytes it can't decode as
+  UTF-8 included, like a `3xx` (C26): it doesn't retry it, since the batch may have been stored; it reports it with
+  the HTTP status and the batch's messages, in a report whose message says to check the `host` setting; and it
+  neither opens nor closes the circuit breaker (C13). Scenario: `unparseable_2xx`.

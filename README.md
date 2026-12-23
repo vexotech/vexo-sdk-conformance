@@ -54,7 +54,7 @@ A full run takes about a minute, mostly in the scenarios that wait out backoff d
 | `shutdown_inflight` | C17 | The same, but the SDK started the request on its own (`flushAt` 1) before `shutdown`: the deadline aborts that request too. |
 | `shutdown_backoff` | C17 | The SDK is waiting out `Retry-After: 30` when `shutdown` is called: the deadline ends the wait, no retry starts after it, and the batch is reported with status `429`. |
 | `no_redirect` | C26 | Each `3xx` (`301`, `302`, `303`, `307`, `308`) while the circuit is closed, and a `307` while it is open, each pointing at an address that answers `GET` with `200`, is reported with its status and a message about the host setting, not followed or retried, and doesn't change the circuit: the batch after the `308` still gets its retry, and the batch after the second `307` gets a single attempt, because the two `503`s before it opened the circuit. |
-| `unparseable_2xx` | W6 | A `200` whose body isn't the JSON envelope counts as accepted: no retry, no error. |
+| `unparseable_2xx` | C27 | A `200` `text/html` page, while the circuit is open, is reported with its status and a message that points at the host setting, not retried, and leaves the circuit open; a `204` and a `200` with an empty body count as delivered. |
 | `circuit_breaker` | C13 | After a batch uses up its retries, the next batch gets one attempt; a success restores the retries. |
 | `queue_full` | C5 | With `maxQueueSize` 2, the third message is reported and dropped. |
 | `exit_hook` | C19 | A program that queues a message and ends without `flush` or `shutdown` still sends it. |
