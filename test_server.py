@@ -107,6 +107,18 @@ class MockApiTest(unittest.TestCase):
         self.assertEqual(state["requests"][0]["headers"]["x-api-key"], KEY)
         self.assertEqual(state["pendingFaults"], 0)
 
+    def test_a_redirect_fault_sends_location_and_a_get_is_answered_and_recorded(self):
+        self.post("/_control/faults", {"faults": [{"status": 301, "location": "/v1/batch"},
+                                                  {"status": 308, "location": "/v1/batch"}]})
+        batch = {"batch": [{"distinctId": "u", "event": "a"}]}
+        self.assertEqual(self.post("/v1/batch", batch)[0], 200)  # urllib follows a 301 with a GET
+        status, headers, body = self.post("/v1/batch", batch)  # but not a 308 after a POST
+        self.assertEqual((status, headers.get("Location"), body["success"]), (308, "/v1/batch", False))
+        requests = self.state()["requests"]
+        self.assertEqual([(r["method"], r["status"]) for r in requests], [("POST", 301), ("GET", 200), ("POST", 308)])
+        self.assertEqual(requests[1]["response"]["data"]["accepted"], 1)
+        self.assertEqual(self.state()["stored"], [])
+
     def test_rate_limit(self):
         self.httpd.api.rate_limit = 2
         try:

@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `python3 -I run.py` finds server.py
 import server  # noqa: E402
@@ -44,7 +45,8 @@ def capture(i, **fields):
 class Run:
     """What one scenario produced: the mock's records and the driver's output."""
 
-    def __init__(self, state, lines, seconds, returncode, output):
+    def __init__(self, state, lines, seconds, returncode, output, host):
+        self.host = host  # the host the driver was given
         self.requests = state["requests"]
         self.stored = state["stored"]
         self.errors = [line for line in lines if line.get("type") == "error"]
@@ -291,22 +293,62 @@ def shutdown_inflight(run):
     expect(len(run.errors) >= 1, "expected the aborted batch reported")
 
 
-@scenario(["C17"], [capture(0), {"op": "sleep", "ms": 500}, {"op": "shutdown"}],
+@scenario(["C17"], [capture(0), {"op": "sleep", "ms": 1500}, {"op": "shutdown"}],
           options={"flushAt": 1, "shutdownTimeoutMs": 1000}, faults=[{"status": 429, "retryAfter": 30}])
 def shutdown_backoff(run):
-    """The SDK is waiting out Retry-After: 30 at shutdown: the deadline ends the wait, and no retry starts after it."""
+    """The SDK is waiting out Retry-After: 30 at shutdown: the deadline ends the wait, no retry starts after it, and
+    the batch is reported with the 429 it got."""
     expect_requests(run, 1)
     expect(run.step_ms("shutdown") <= 1000 + SLACK * 1000 * 3, "shutdown took %d ms; the deadline is 1000 ms",
            run.step_ms("shutdown"))
-    expect(len(run.errors) >= 1, "expected the unsent batch reported")
+    # Not the last error: a driver may also print what shutdown returns (vexo-go's Close returns the context error).
+    expect(any(error.get("status") == 429 for error in run.errors),
+           "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
-@scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
-          faults=[{"status": 200, "body": "<html>ok</html>"}])
+@scenario(["C26"], [step for i in range(9) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+          options={"maxRetries": 1},
+          faults=[{"status": status, "location": "/v1/batch"} for status in (301, 302, 303, 307, 308)]
+          + [{"status": 500, "retryAfter": 0}, {}, {"status": 503, "retryAfter": 0, "count": 2},
+             {"status": 307, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}])
+def no_redirect(run):
+    """Each 3xx (301, 302, 303, 307, 308) while the circuit is closed, and a 307 while it is open, each pointing at
+    an address that answers GET with 200, is reported with its status, not followed or retried, and doesn't change
+    the circuit: the batch after the 308 still gets its retry, and the batch after the second 307 gets a single
+    attempt, because the two 503s before it opened the circuit. Each 3xx message points at the host setting."""
+    methods = [(request["method"], request["status"]) for request in run.requests]
+    expect(methods == [("POST", 301), ("POST", 302), ("POST", 303), ("POST", 307), ("POST", 308), ("POST", 500),
+                       ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 307), ("POST", 500)],
+           "requests (method, status): %s", methods)
+    expect([error.get("status") for error in run.errors] == [301, 302, 303, 307, 308, 503, 307, 500],
+           "errors: %s", run.errors)
+    # Without the name of the host the driver was given, in any case, so a message that only quotes the request's
+    # URL, or its host:port, doesn't pass. A host may have no name (W3).
+    name = re.escape(urllib.parse.urlsplit(run.host).hostname or "")
+    redirects = [re.sub(name, "", error["message"], flags=re.IGNORECASE) for error in run.errors
+                 if 300 <= (error.get("status") or 0) < 400]
+    expect(all("host" in message.lower() for message in redirects), "expected messages that point at the host "
+           "setting, got %s", redirects)
+    expect(run.stored_events() == ["event_5"], "stored: %s", run.stored_events())
+
+
+@scenario(["C27"], [step for i in range(5) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+          options={"maxRetries": 1},
+          faults=[{"status": 503, "retryAfter": 0, "count": 2}, {"status": 200, "body": "<html>ok</html>"},
+                  {"status": 500, "retryAfter": 0}, {"status": 204, "body": ""}, {"status": 200, "body": ""}])
 def unparseable_2xx(run):
-    """A 200 whose body isn't the JSON envelope (a proxy page, say) still means accepted: no retry, no error."""
-    expect_requests(run, 1)
-    expect_no_errors(run)
+    """A 200 text/html page, sent while two 503s hold the circuit open, is reported with its status and a message
+    that points at the host setting, not retried, and leaves the circuit open: the 500 after it gets a single
+    attempt. A 204 and a 200 with an empty body count as delivered."""
+    statuses = [request["status"] for request in run.requests]
+    expect(statuses == [503, 503, 200, 500, 204, 200], "request statuses: %s", statuses)
+    expect([error.get("status") for error in run.errors] == [503, 200, 500], "errors: %s", run.errors)
+    # Without the name of the host the driver was given, as in no_redirect.
+    name = re.escape(urllib.parse.urlsplit(run.host).hostname or "")
+    pages = [re.sub(name, "", error["message"], flags=re.IGNORECASE) for error in run.errors
+             if error.get("status") == 200]
+    expect(all("host" in message.lower() for message in pages), "expected a message that points at the host "
+           "setting, got %s", pages)
 
 
 @scenario(["C13"], [capture(0), {"op": "flush"}, capture(1), {"op": "flush"}, capture(2), {"op": "flush"},
@@ -342,6 +384,8 @@ def exit_hook(run):
 def check_wire(run, api_key):
     """W1, W2, W4, M1-M3, M5 on every request of every scenario."""
     for i, request in enumerate(run.requests):
+        expect(request["method"] == "POST", "request %d is a %s, not a POST (W1; the SDK followed a redirect: C26)",
+               i, request["method"])
         headers = request["headers"]
         expect(request["path"] == "/v1/batch", "request %d went to %s (W1)", i, request["path"])
         expect(headers.get("x-api-key") == api_key, "request %d X-Api-Key: %r (W2)", i, headers.get("x-api-key"))
@@ -382,7 +426,7 @@ def run_scenario(httpd, spec, driver, host, timeout):
             continue
         if isinstance(parsed, dict):
             lines.append(parsed)
-    return Run(httpd.api.state(), lines, seconds, proc.returncode, output)
+    return Run(httpd.api.state(), lines, seconds, proc.returncode, output, host)
 
 
 def main():
@@ -401,7 +445,7 @@ def main():
 
     if args.list:
         for spec in SCENARIOS:
-            print("%-22s %-28s %s" % (spec["name"], ",".join(spec["refs"]), spec["doc"]))
+            print("%-22s %-28s %s" % (spec["name"], ",".join(spec["refs"]), " ".join(spec["doc"].split())))
         return 0
     if not args.driver:
         parser.error("--driver is required")
@@ -434,7 +478,8 @@ def main():
                 print("  driver exit code %s, output:\n%s" % (run.returncode, run.output[-4000:]))
                 for request in run.requests:
                     body = json.dumps(request["body"])
-                    print("  %s %s -> %s %s" % (request["path"], body[:300], request["status"], request["response"]))
+                    print("  %s %s %s -> %s %s" % (request["method"], request["path"], body[:300], request["status"],
+                                                    request["response"]))
         else:
             passed += 1
             print("PASS %-22s %.1fs" % (name, run.seconds), flush=True)

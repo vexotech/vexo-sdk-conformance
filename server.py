@@ -8,7 +8,9 @@ and injects faults on demand:
 
     POST /_control/faults  {"faults": [{"status": 429, "retryAfter": 2}, {"status": 500, "count": 2},
                                        {"status": 200, "body": "<html>ok</html>"}, {"delayMs": 5000},
+                                       {"status": 301, "location": "/v1/batch"},
                                        {"reset": true}, {"failIndexes": [1]}, {"dropIndexes": [0]}, {}]}
+    GET  /v1/...           200, as if it delivered the batch: what a client that follows a 301, 302, or 303 sends
     GET  /_control/state   {"requests": [...], "stored": [...], "pendingFaults": N}
     POST /_control/reset   forget requests, stored messages, faults, and the rate-limit window
 """
@@ -50,7 +52,7 @@ class ApiError(Exception):
 
 
 def envelope(data=None, status=200, message=None):
-    return {"success": status < 400, "code": status, "message": message, "data": data}
+    return {"success": status < 300, "code": status, "message": message, "data": data}
 
 
 def utf16_len(text):
@@ -160,10 +162,25 @@ class MockApi:
             self._window = (None, 0)
 
     def add_faults(self, faults):
-        """Queue faults; each applies to the next capture API request, in order. `count` repeats one."""
+        """Queue faults; each applies to the next POST to the capture API, in order. `count` repeats one."""
         with self._lock:
             for fault in faults:
                 self._faults.extend([fault] * int(fault.get("count", 1)))
+
+    def _record(self, method, path, headers, body, fault=None):
+        """Record a request (under the lock); the caller fills in the answer."""
+        record = {"time": time.time(), "method": method, "path": path, "headers": headers, "bytes": len(body),
+                  "body": _json_or_none(body), "fault": fault or None,
+                  "status": None, "response": None, "respondedAt": None}
+        self.requests.append(record)
+        return record
+
+    def handle_get(self, path, headers):
+        """Answer a GET to an API path with 200, as a server that a redirect points at might, and record it."""
+        result = 200, envelope({"accepted": 1, "dropped": [], "failed": []}), {}
+        with self._lock:
+            self._record("GET", path, headers, b"").update(status=200, response=result[1], respondedAt=time.time())
+        return result
 
     def state(self):
         with self._lock:
@@ -174,10 +191,7 @@ class MockApi:
         with self._lock:
             fault = self._faults.pop(0) if self._faults else {}
             generation = self._generation
-            record = {"time": time.time(), "path": path, "headers": headers, "bytes": len(body),
-                      "body": _json_or_none(body), "fault": fault or None,
-                      "status": None, "response": None, "respondedAt": None}
-            self.requests.append(record)
+            record = self._record("POST", path, headers, body, fault)
         if fault.get("delayMs"):
             time.sleep(fault["delayMs"] / 1000)
         if generation != self._generation:
@@ -187,8 +201,10 @@ class MockApi:
             pass
         elif fault.get("status"):
             status = int(fault["status"])
-            retry_after = {"Retry-After": str(fault["retryAfter"])} if "retryAfter" in fault else {}
-            result = status, fault.get("body", envelope(status=status, message="Injected fault")), retry_after
+            extra = {"Retry-After": str(fault["retryAfter"])} if "retryAfter" in fault else {}
+            if "location" in fault:
+                extra["Location"] = fault["location"]
+            result = status, fault.get("body", envelope(status=status, message="Injected fault")), extra
         else:
             try:
                 result = 200, envelope(self._capture(path, headers, body, fault)), {}
@@ -282,16 +298,23 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path not in API_PATHS:
             return self._send(404, envelope(status=404, message="Not found"))
-        result = api.handle(path, {name.lower(): value for name, value in self.headers.items()}, body)
+        result = api.handle(path, self._headers(), body)
         if result is None:
             self.close_connection = True
             return None
         return self._send(*result)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/_control/state":
+        path = self.path.split("?")[0]
+        if path == "/_control/state":
             return self._send(200, self.server.api.state())
+        if path in API_PATHS:
+            return self._send(*self.server.api.handle_get(path, self._headers()))
         return self._send(404, envelope(status=404, message="Not found"))
+
+    def _headers(self):
+        """The request's headers, by lowercase name."""
+        return {name.lower(): value for name, value in self.headers.items()}
 
     def _read_body(self):
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
