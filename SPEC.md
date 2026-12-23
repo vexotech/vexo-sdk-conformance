@@ -203,7 +203,10 @@ The API checks a request in this order and stops at the first failure. `server.p
 - **C20.** The client is safe for concurrent callers. Where the runtime forks workers (gunicorn `--preload`,
   Celery prefork, Puma, Unicorn), the child starts its own sender after the fork.
 - **C21.** Error reports carry the affected messages and the HTTP status when C10, C11, or C26 gives one, or the
-  API's reason per message (C14, C15).
+  API's reason per message (C14, C15). An error callback that throws or raises doesn't stop sending or reach the
+  caller of `capture` or `identify`: the SDK catches it, logs it with its stack or traceback, and goes on. Where the
+  SDK doesn't recover such a failure by the language's convention (a Go panic), its README says that it crashes the
+  program.
 - **C22.** Where the normal deployment has no long-lived process (PHP requests, serverless functions, edge
   runtimes), the README shows how to flush per request. The interval timer can be turned off there (C4).
 - **C23.** The SDK has no runtime dependencies unless the language lacks a standard HTTP client or JSON
