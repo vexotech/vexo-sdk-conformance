@@ -298,7 +298,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path not in API_PATHS:
             return self._send(404, envelope(status=404, message="Not found"))
-        result = api.handle(path, {name.lower(): value for name, value in self.headers.items()}, body)
+        result = api.handle(path, self._headers(), body)
         if result is None:
             self.close_connection = True
             return None
@@ -309,9 +309,12 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/_control/state":
             return self._send(200, self.server.api.state())
         if path in API_PATHS:
-            headers = {name.lower(): value for name, value in self.headers.items()}
-            return self._send(*self.server.api.handle_get(path, headers))
+            return self._send(*self.server.api.handle_get(path, self._headers()))
         return self._send(404, envelope(status=404, message="Not found"))
+
+    def _headers(self):
+        """The request's headers, by lowercase name."""
+        return {name.lower(): value for name, value in self.headers.items()}
 
     def _read_body(self):
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():

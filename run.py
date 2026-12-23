@@ -322,10 +322,10 @@ def no_redirect(run):
            "requests (method, status): %s", methods)
     expect([error.get("status") for error in run.errors] == [301, 302, 303, 307, 308, 503, 307, 500],
            "errors: %s", run.errors)
-    # Without the name of the host the driver was given, so a message that only quotes the request's URL, or its
-    # host:port, doesn't pass.
-    name = urllib.parse.urlsplit(run.host).hostname
-    redirects = [error["message"].replace(name, "") for error in run.errors
+    # Without the name of the host the driver was given, in any case, so a message that only quotes the request's
+    # URL, or its host:port, doesn't pass. A host may have no name (W3).
+    name = re.escape(urllib.parse.urlsplit(run.host).hostname or "")
+    redirects = [re.sub(name, "", error["message"], flags=re.IGNORECASE) for error in run.errors
                  if 300 <= (error.get("status") or 0) < 400]
     expect(all("host" in message.lower() for message in redirects), "expected messages that point at the host "
            "setting, got %s", redirects)
