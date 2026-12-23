@@ -29,6 +29,8 @@ There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
   (`api.vexo.co`, `ftp://api.vexo.co`, `http://api.vexo.co:99999`), or one with a user name or password where the
   SDK's HTTP library refuses those. The SDK rejects it when the client is created or, where it doesn't, reports each
   batch at once, with no retry and no change to the circuit breaker, in a message that names the `host` setting.
+  Where the SDK's HTTP library sends a `host` with a port but no host name (`http://:8080`) to the machine the SDK
+  runs on, as Go's does, it has a host name, and the SDK sends to it.
 - **W4.** A request holds at most 500 messages. Scenario: every scenario.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
 - **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15. A `2xx` means the API
