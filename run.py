@@ -304,20 +304,23 @@ def shutdown_backoff(run):
            "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
-@scenario(["C26"], [capture(0), {"op": "flush"}, capture(1), {"op": "flush"}, capture(2), {"op": "flush"},
-                    {"op": "shutdown"}],
-          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 308, "location": "/v1/batch"},
+@scenario(["C26"], [step for i in range(5) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+          options={"maxRetries": 1},
+          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}, {},
+                  {"status": 503, "retryAfter": 0, "count": 2}, {"status": 308, "location": "/v1/batch"},
                   {"status": 500, "retryAfter": 0}])
 def no_redirect(run):
     """A 301 and a 308 that point at an address answering GET with 200 are reported with their status, not
-    followed or retried; the next batch still gets its retries."""
+    followed or retried, and don't change the circuit: the batch after the 301 still gets its retry, and the batch
+    after the 308 gets the single attempt that the circuit opened before it allows."""
     methods = [(request["method"], request["status"]) for request in run.requests]
-    expect(methods == [("POST", 301), ("POST", 308), ("POST", 500), ("POST", 200)],
-           "requests (method, status): %s", methods)
-    expect([error.get("status") for error in run.errors] == [301, 308], "errors: %s", run.errors)
-    expect(all("host" in error["message"] for error in run.errors), "expected messages that point at the host "
-           "setting, got %s", [error["message"] for error in run.errors])
-    expect(run.stored_events() == ["event_2"], "stored: %s", run.stored_events())
+    expect(methods == [("POST", 301), ("POST", 500), ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 308),
+                       ("POST", 500)], "requests (method, status): %s", methods)
+    expect([error.get("status") for error in run.errors] == [301, 503, 308, 500], "errors: %s", run.errors)
+    redirects = [error["message"] for error in run.errors if error.get("status") in (301, 308)]
+    expect(all("host" in message for message in redirects), "expected messages that point at the host setting, "
+           "got %s", redirects)
+    expect(run.stored_events() == ["event_1"], "stored: %s", run.stored_events())
 
 
 @scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],

@@ -196,8 +196,8 @@ The API checks a request in this order and stops at the first failure. `server.p
   and document `defer client.Close()` instead).
 - **C20.** The client is safe for concurrent callers. Where the runtime forks workers (gunicorn `--preload`,
   Celery prefork, Puma, Unicorn), the child starts its own sender after the fork.
-- **C21.** Error reports carry the affected messages and the HTTP status when C10 or C11 gives one, or the API's
-  reason per message (C14, C15).
+- **C21.** Error reports carry the affected messages and the HTTP status when C10, C11, or C26 gives one, or the
+  API's reason per message (C14, C15).
 - **C22.** Where the normal deployment has no long-lived process (PHP requests, serverless functions, edge
   runtimes), the README shows how to flush per request. The interval timer can be turned off there (C4).
 - **C23.** The SDK has no runtime dependencies unless the language lacks a standard HTTP client or JSON
@@ -215,6 +215,6 @@ The API checks a request in this order and stops at the first failure. `server.p
     and with the read error kept, so a caller can tell it from a request that got no response.
   - Any other status keeps its meaning (C7, C9, C10, C11, C13, C26), whatever happens to its body.
 - **C26.** The SDK never follows a redirect: with one, a `POST` could be resent as a `GET` without its body, and a
-  `2xx` to that `GET` would count as delivered. It handles a `3xx` like a `4xx` (C10): no retry, a report with the
-  HTTP status and the batch's messages whose message says to check the `host` setting, and no effect on the
-  circuit breaker (C13). Scenario: `no_redirect`.
+  `2xx` to that `GET` would count as delivered. It handles a `3xx` like a `4xx` (C10): it doesn't retry it; it
+  reports it with the HTTP status and the batch's messages, in a report whose message says to check the `host`
+  setting; and the `3xx` neither opens nor closes the circuit breaker (C13). Scenario: `no_redirect`.

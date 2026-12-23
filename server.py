@@ -162,18 +162,25 @@ class MockApi:
             self._window = (None, 0)
 
     def add_faults(self, faults):
-        """Queue faults; each applies to the next capture API request, in order. `count` repeats one."""
+        """Queue faults; each applies to the next POST to the capture API, in order. `count` repeats one."""
         with self._lock:
             for fault in faults:
                 self._faults.extend([fault] * int(fault.get("count", 1)))
 
+    def _record(self, method, path, headers, body, fault=None):
+        """Record a request (under the lock); the caller fills in the answer."""
+        record = {"time": time.time(), "method": method, "path": path, "headers": headers, "bytes": len(body),
+                  "body": _json_or_none(body), "fault": fault or None,
+                  "status": None, "response": None, "respondedAt": None}
+        self.requests.append(record)
+        return record
+
     def handle_get(self, path, headers):
         """Answer a GET to an API path with 200, as a server that a redirect points at might, and record it."""
+        result = 200, envelope({"accepted": 1, "dropped": [], "failed": []}), {}
         with self._lock:
-            self.requests.append({"time": time.time(), "method": "GET", "path": path, "headers": headers, "bytes": 0,
-                                  "body": None, "fault": None, "status": 200, "response": None,
-                                  "respondedAt": time.time()})
-        return 200, envelope({"accepted": 1, "dropped": [], "failed": []}), {}
+            self._record("GET", path, headers, b"").update(status=200, response=result[1], respondedAt=time.time())
+        return result
 
     def state(self):
         with self._lock:
@@ -184,10 +191,7 @@ class MockApi:
         with self._lock:
             fault = self._faults.pop(0) if self._faults else {}
             generation = self._generation
-            record = {"time": time.time(), "method": "POST", "path": path, "headers": headers, "bytes": len(body),
-                      "body": _json_or_none(body), "fault": fault or None,
-                      "status": None, "response": None, "respondedAt": None}
-            self.requests.append(record)
+            record = self._record("POST", path, headers, body, fault)
         if fault.get("delayMs"):
             time.sleep(fault["delayMs"] / 1000)
         if generation != self._generation:
