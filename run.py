@@ -294,11 +294,13 @@ def shutdown_inflight(run):
 @scenario(["C17"], [capture(0), {"op": "sleep", "ms": 500}, {"op": "shutdown"}],
           options={"flushAt": 1, "shutdownTimeoutMs": 1000}, faults=[{"status": 429, "retryAfter": 30}])
 def shutdown_backoff(run):
-    """The SDK is waiting out Retry-After: 30 at shutdown: the deadline ends the wait, and no retry starts after it."""
+    """The SDK is waiting out Retry-After: 30 at shutdown: the deadline ends the wait, no retry starts after it, and
+    the batch is reported with the 429 it got."""
     expect_requests(run, 1)
     expect(run.step_ms("shutdown") <= 1000 + SLACK * 1000 * 3, "shutdown took %d ms; the deadline is 1000 ms",
            run.step_ms("shutdown"))
-    expect(len(run.errors) >= 1, "expected the unsent batch reported")
+    expect(any(error.get("status") == 429 for error in run.errors),
+           "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
 @scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
