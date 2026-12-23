@@ -313,8 +313,8 @@ def shutdown_backoff(run):
 def no_redirect(run):
     """Each 3xx (301, 302, 303, 307, 308) while the circuit is closed, and a 307 while it is open, each pointing at
     an address that answers GET with 200, is reported with its status, not followed or retried, and doesn't change
-    the circuit: the batch after the 308 still gets its retry, and the batch after the second 307 gets the single
-    attempt that the circuit opened before it allows."""
+    the circuit: the batch after the 308 still gets its retry, and the batch after the second 307 gets a single
+    attempt, because the two 503s before it opened the circuit."""
     methods = [(request["method"], request["status"]) for request in run.requests]
     expect(methods == [("POST", 301), ("POST", 302), ("POST", 303), ("POST", 307), ("POST", 308), ("POST", 500),
                        ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 307), ("POST", 500)],
