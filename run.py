@@ -304,23 +304,23 @@ def shutdown_backoff(run):
            "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
-@scenario(["C26"], [step for i in range(5) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
+@scenario(["C26"], [step for i in range(6) for step in (capture(i), {"op": "flush"})] + [{"op": "shutdown"}],
           options={"maxRetries": 1},
-          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}, {},
-                  {"status": 503, "retryAfter": 0, "count": 2}, {"status": 308, "location": "/v1/batch"},
-                  {"status": 500, "retryAfter": 0}])
+          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 308, "location": "/v1/batch"},
+                  {"status": 500, "retryAfter": 0}, {}, {"status": 503, "retryAfter": 0, "count": 2},
+                  {"status": 307, "location": "/v1/batch"}, {"status": 500, "retryAfter": 0}])
 def no_redirect(run):
-    """A 301 and a 308 that point at an address answering GET with 200 are reported with their status, not
-    followed or retried, and don't change the circuit: the batch after the 301 still gets its retry, and the batch
-    after the 308 gets the single attempt that the circuit opened before it allows."""
+    """A 301, a 308, and a 307 that point at an address answering GET with 200 are reported with their status, not
+    followed or retried, and don't change the circuit: the batch after the 301 and the 308 still gets its retry, and
+    the batch after the 307 gets the single attempt that the circuit opened before it allows."""
     methods = [(request["method"], request["status"]) for request in run.requests]
-    expect(methods == [("POST", 301), ("POST", 500), ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 308),
-                       ("POST", 500)], "requests (method, status): %s", methods)
-    expect([error.get("status") for error in run.errors] == [301, 503, 308, 500], "errors: %s", run.errors)
-    redirects = [error["message"] for error in run.errors if error.get("status") in (301, 308)]
-    expect(all("host" in message for message in redirects), "expected messages that point at the host setting, "
-           "got %s", redirects)
-    expect(run.stored_events() == ["event_1"], "stored: %s", run.stored_events())
+    expect(methods == [("POST", 301), ("POST", 308), ("POST", 500), ("POST", 200), ("POST", 503), ("POST", 503),
+                       ("POST", 307), ("POST", 500)], "requests (method, status): %s", methods)
+    expect([error.get("status") for error in run.errors] == [301, 308, 503, 307, 500], "errors: %s", run.errors)
+    redirects = [error["message"] for error in run.errors if error.get("status") in (301, 307, 308)]
+    expect(all("host" in message.lower() for message in redirects), "expected messages that point at the host "
+           "setting, got %s", redirects)
+    expect(run.stored_events() == ["event_2"], "stored: %s", run.stored_events())
 
 
 @scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
@@ -362,10 +362,10 @@ def exit_hook(run):
 # --- Runner ----------------------------------------------------------------------------------------------------
 
 def check_wire(run, api_key):
-    """W1, W2, W4, M1-M3, M5 on every request of every scenario, except a GET (a redirect followed: C26 checks it)."""
+    """W1, W2, W4, M1-M3, M5 on every request of every scenario."""
     for i, request in enumerate(run.requests):
-        if request["method"] == "GET":
-            continue
+        expect(request["method"] == "POST", "request %d is a %s, not a POST (W1; the SDK followed a redirect: C26)",
+               i, request["method"])
         headers = request["headers"]
         expect(request["path"] == "/v1/batch", "request %d went to %s (W1)", i, request["path"])
         expect(headers.get("x-api-key") == api_key, "request %d X-Api-Key: %r (W2)", i, headers.get("x-api-key"))

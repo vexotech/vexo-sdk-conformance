@@ -53,14 +53,14 @@ A full run takes about a minute, mostly in the scenarios that wait out backoff d
 | `shutdown_deadline` | C17 | Against a server that answers after 8 seconds, `shutdown` returns at its 1-second deadline and reports what it couldn't send. |
 | `shutdown_inflight` | C17 | The same, but the SDK started the request on its own (`flushAt` 1) before `shutdown`: the deadline aborts that request too. |
 | `shutdown_backoff` | C17 | The SDK is waiting out `Retry-After: 30` when `shutdown` is called: the deadline ends the wait, no retry starts after it, and the batch is reported with status `429`. |
-| `no_redirect` | C26 | A `301` and a `308` that point at an address answering `GET` with `200` are reported with their status and a message about the host setting, not followed or retried, and don't change the circuit: the batch after the `301` still gets its retry, and the batch after the `308` gets a single attempt, as the circuit opened before it allows. |
+| `no_redirect` | C26 | A `301` and a `308` while the circuit is closed, and a `307` while it is open, each pointing at an address that answers `GET` with `200`, are reported with their status and a message about the host setting, not followed or retried, and don't change the circuit: the batch after the `308` still gets its retry, and the batch after the `307` gets a single attempt, as the circuit opened before it allows. |
 | `unparseable_2xx` | W6 | A `200` whose body isn't the JSON envelope counts as accepted: no retry, no error. |
 | `circuit_breaker` | C13 | After a batch uses up its retries, the next batch gets one attempt; a success restores the retries. |
 | `queue_full` | C5 | With `maxQueueSize` 2, the third message is reported and dropped. |
 | `exit_hook` | C19 | A program that queues a message and ends without `flush` or `shutdown` still sends it. |
 
-Every scenario also checks each request's path, headers, batch size, message IDs, and timestamp types (W1, W2,
-W4, M1-M3, M5). A capture's timestamp must be an integer, or a string when the caller passed one.
+Every scenario also checks each request's method, path, headers, batch size, message IDs, and timestamp types (W1,
+W2, W4, M1-M3, M5). A capture's timestamp must be an integer, or a string when the caller passed one.
 
 ## Write a driver
 
@@ -160,7 +160,7 @@ python3 server.py --port 8765 --api-key test-key
 | Endpoint | Description |
 | --- | --- |
 | `POST /v1/capture`, `/v1/identify`, `/v1/batch` | The capture API, with the real API's validation, status codes, and response envelope (SPEC.md, A1-A18). |
-| `GET /v1/capture`, `/v1/identify`, `/v1/batch` | Answers `200` with an accepted envelope and records the request with method `GET`, as a server that a redirect points at might. The real API doesn't; `no_redirect` uses it to catch an SDK that follows a redirect. |
+| `GET /v1/capture`, `/v1/identify`, `/v1/batch` | Answers `200` with an accepted envelope and records the request with method `GET`, as a server that a redirect points at might. The real API doesn't; `no_redirect` uses it to catch an SDK that follows a `301`, `302`, or `303`; a followed `307` or `308` shows as an extra `POST`. |
 | `POST /_control/faults` | Queues faults. Each one applies to the next `POST` to the capture API, in order. |
 | `GET /_control/state` | Returns `{"requests": [...], "stored": [...], "pendingFaults": N}`. |
 | `POST /_control/reset` | Forgets the requests, the stored messages, the faults, and the rate-limit window. |
@@ -190,8 +190,8 @@ A fault is a JSON object; `count` repeats it (default 1):
   `dropped` instead of storing them.
 - `{}`: no fault for this request; use it to let one request through between faults.
 
-Each request record has `time` and `respondedAt` (Unix seconds), `method` (`POST`, or `GET` for a followed
-redirect), `path`, `headers` (lowercase names), `bytes`,
+Each request record has `time` and `respondedAt` (Unix seconds), `method` (`POST`, or `GET` when a client followed a
+`301`, `302`, or `303`), `path`, `headers` (lowercase names), `bytes`,
 the parsed `body`, the `fault` it got, `status`, and the `response` body. Each stored message has its parsed
 fields and `duplicate`, which is true when the API would ignore it as a repeated `messageId` (A18).
 

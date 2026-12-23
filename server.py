@@ -10,7 +10,7 @@ and injects faults on demand:
                                        {"status": 200, "body": "<html>ok</html>"}, {"delayMs": 5000},
                                        {"status": 301, "location": "/v1/batch"},
                                        {"reset": true}, {"failIndexes": [1]}, {"dropIndexes": [0]}, {}]}
-    GET  /v1/...           200, as if it delivered the batch: what a client that follows a redirect sends
+    GET  /v1/...           200, as if it delivered the batch: what a client that follows a 301, 302, or 303 sends
     GET  /_control/state   {"requests": [...], "stored": [...], "pendingFaults": N}
     POST /_control/reset   forget requests, stored messages, faults, and the rate-limit window
 """
@@ -52,7 +52,7 @@ class ApiError(Exception):
 
 
 def envelope(data=None, status=200, message=None):
-    return {"success": status < 400, "code": status, "message": message, "data": data}
+    return {"success": status < 300, "code": status, "message": message, "data": data}
 
 
 def utf16_len(text):
