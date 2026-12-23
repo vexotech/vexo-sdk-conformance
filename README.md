@@ -191,9 +191,9 @@ A fault is a JSON object; `count` repeats it (default 1):
 - `{}`: no fault for this request; use it to let one request through between faults.
 
 Each request record has `time` and `respondedAt` (Unix seconds), `method` (`POST`, or `GET` when a client followed a
-`301`, `302`, or `303`), `path`, `headers` (lowercase names), `bytes`,
-the parsed `body`, the `fault` it got, `status`, and the `response` body. Each stored message has its parsed
-fields and `duplicate`, which is true when the API would ignore it as a repeated `messageId` (A18).
+`301`, `302`, or `303`), `path`, `headers` (lowercase names), `bytes`, the parsed `body`, the `fault` it got,
+`status`, and the `response` body. Each stored message has its parsed fields and `duplicate`, which is true when the
+API would ignore it as a repeated `messageId` (A18).
 
 ## What the mock doesn't model
 
