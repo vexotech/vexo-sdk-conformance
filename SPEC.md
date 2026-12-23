@@ -15,7 +15,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY mean what RFC 2119 says. "Report" 
 callback (`onError`, `on_error`, or the language's equivalent) and never throw or raise to the caller. A
 requirement that names a scenario is checked by `run.py`; the others are checked by each SDK's unit tests.
 
-There are 60 requirements: W1-W6, M1-M11, A1-A18, C1-C25.
+There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
 
 ## Wire format (W)
 
@@ -163,11 +163,13 @@ The API checks a request in this order and stops at the first failure. `server.p
 - **C10.** Any other `4xx` (including `400`, `401`, `406`, and `413`) isn't retried. The SDK reports it with the
   HTTP status and the batch's messages, and moves on to the next batch. Scenarios: `no_retry_on_4xx`,
   `bad_api_key`.
-- **C11.** A batch that still fails after its last retry is reported with the batch's messages and, when that last
-  attempt got a response, its HTTP status, except a `2xx` whose body can't be read (C25).
+- **C11.** A batch that still fails as a whole after its last retry (a network error, `429`, or `5xx`) is reported
+  with the batch's messages and, when that last attempt got a `429` or `5xx`, its HTTP status. A `2xx` whose body
+  can't be read is reported without one (C25); messages still listed in `failed` are reported as C14 says.
 - **C12.** Each request is aborted after `timeout`. An SDK whose HTTP client can only bound each network operation
-  (connecting, or one read of the response) applies `timeout` to each operation instead, and documents that. A
-  timeout counts as a network error (C7), or as C25 says once the response headers have arrived.
+  (connecting, or one read of the response) applies `timeout` to each operation instead, and documents that. The
+  shutdown deadline (C17) still aborts the whole request. A timeout counts as a network error (C7), or as C25 says
+  once the response headers have arrived.
 - **C13.** Circuit breaker: once a batch uses up its retries on network errors, `429`, or `5xx`, later batches
   get a single attempt each, until a request succeeds (any `2xx` whose body is read; see C25), which restores
   the normal retries.
@@ -208,7 +210,11 @@ The API checks a request in this order and stops at the first failure. `server.p
   - A `2xx` whose body can't be read counts as a network error: its `dropped` and `failed` lists (A15) are lost,
     so it is retried like any network error (C7, M4), and it counts as a network error toward the circuit breaker
     (C13). The API stores a resent capture once (A18) unless its `messageId` is blank, and a resent identify
-    merges the same traits again. After the last retry, or at the shutdown deadline (C17), the SDK reports the
-    batch without a status (C11). When the last attempt got the `2xx`, the report's message names that status and
-    the report keeps the read error, so a caller can tell it from a request that got no response.
-  - Any other status keeps its meaning (C7, C9, C10, C11, C13), whatever happens to its body.
+    merges the same traits again. When this `2xx` is the batch's last attempt (C11), or the last one before the
+    shutdown deadline (C17), the batch is reported without a status, with a message that names the `2xx` status
+    and with the read error kept, so a caller can tell it from a request that got no response.
+  - Any other status keeps its meaning (C7, C9, C10, C11, C13, C26), whatever happens to its body.
+- **C26.** The SDK never follows a redirect: with one, a `POST` could be resent as a `GET` without its body, and a
+  `2xx` to that `GET` would count as delivered. It handles a `3xx` like a `4xx` (C10): no retry, a report with the
+  HTTP status and the batch's messages whose message says to check the `host` setting, and no effect on the
+  circuit breaker (C13). Scenario: `no_redirect`.

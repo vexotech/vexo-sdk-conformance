@@ -8,7 +8,9 @@ and injects faults on demand:
 
     POST /_control/faults  {"faults": [{"status": 429, "retryAfter": 2}, {"status": 500, "count": 2},
                                        {"status": 200, "body": "<html>ok</html>"}, {"delayMs": 5000},
+                                       {"status": 301, "location": "/v1/batch"},
                                        {"reset": true}, {"failIndexes": [1]}, {"dropIndexes": [0]}, {}]}
+    GET  /v1/...           200, as if it delivered the batch: what a client that follows a redirect sends
     GET  /_control/state   {"requests": [...], "stored": [...], "pendingFaults": N}
     POST /_control/reset   forget requests, stored messages, faults, and the rate-limit window
 """
@@ -165,6 +167,14 @@ class MockApi:
             for fault in faults:
                 self._faults.extend([fault] * int(fault.get("count", 1)))
 
+    def handle_get(self, path, headers):
+        """Answer a GET to an API path with 200, as a server that a redirect points at might, and record it."""
+        with self._lock:
+            self.requests.append({"time": time.time(), "method": "GET", "path": path, "headers": headers, "bytes": 0,
+                                  "body": None, "fault": None, "status": 200, "response": None,
+                                  "respondedAt": time.time()})
+        return 200, envelope({"accepted": 1, "dropped": [], "failed": []}), {}
+
     def state(self):
         with self._lock:
             return {"requests": list(self.requests), "stored": list(self.stored), "pendingFaults": len(self._faults)}
@@ -174,7 +184,7 @@ class MockApi:
         with self._lock:
             fault = self._faults.pop(0) if self._faults else {}
             generation = self._generation
-            record = {"time": time.time(), "path": path, "headers": headers, "bytes": len(body),
+            record = {"time": time.time(), "method": "POST", "path": path, "headers": headers, "bytes": len(body),
                       "body": _json_or_none(body), "fault": fault or None,
                       "status": None, "response": None, "respondedAt": None}
             self.requests.append(record)
@@ -187,8 +197,10 @@ class MockApi:
             pass
         elif fault.get("status"):
             status = int(fault["status"])
-            retry_after = {"Retry-After": str(fault["retryAfter"])} if "retryAfter" in fault else {}
-            result = status, fault.get("body", envelope(status=status, message="Injected fault")), retry_after
+            extra = {"Retry-After": str(fault["retryAfter"])} if "retryAfter" in fault else {}
+            if "location" in fault:
+                extra["Location"] = fault["location"]
+            result = status, fault.get("body", envelope(status=status, message="Injected fault")), extra
         else:
             try:
                 result = 200, envelope(self._capture(path, headers, body, fault)), {}
@@ -289,8 +301,12 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(*result)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/_control/state":
+        path = self.path.split("?")[0]
+        if path == "/_control/state":
             return self._send(200, self.server.api.state())
+        if path in API_PATHS:
+            headers = {name.lower(): value for name, value in self.headers.items()}
+            return self._send(*self.server.api.handle_get(path, headers))
         return self._send(404, envelope(status=404, message="Not found"))
 
     def _read_body(self):

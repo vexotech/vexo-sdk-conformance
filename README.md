@@ -53,6 +53,7 @@ A full run takes about a minute, mostly in the scenarios that wait out backoff d
 | `shutdown_deadline` | C17 | Against a server that answers after 8 seconds, `shutdown` returns at its 1-second deadline and reports what it couldn't send. |
 | `shutdown_inflight` | C17 | The same, but the SDK started the request on its own (`flushAt` 1) before `shutdown`: the deadline aborts that request too. |
 | `shutdown_backoff` | C17 | The SDK is waiting out `Retry-After: 30` when `shutdown` is called: the deadline ends the wait, no retry starts after it, and the batch is reported with status `429`. |
+| `no_redirect` | C26 | A `301` and a `308` that point at an address answering `GET` with `200` are reported with their status and a message about the host setting, not followed or retried; the next batch still gets its retries. |
 | `unparseable_2xx` | W6 | A `200` whose body isn't the JSON envelope counts as accepted: no retry, no error. |
 | `circuit_breaker` | C13 | After a batch uses up its retries, the next batch gets one attempt; a success restores the retries. |
 | `queue_full` | C5 | With `maxQueueSize` 2, the third message is reported and dropped. |

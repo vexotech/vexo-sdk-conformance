@@ -304,6 +304,22 @@ def shutdown_backoff(run):
            "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
 
+@scenario(["C26"], [capture(0), {"op": "flush"}, capture(1), {"op": "flush"}, capture(2), {"op": "flush"},
+                    {"op": "shutdown"}],
+          faults=[{"status": 301, "location": "/v1/batch"}, {"status": 308, "location": "/v1/batch"},
+                  {"status": 500, "retryAfter": 0}])
+def no_redirect(run):
+    """A 301 and a 308 that point at an address answering GET with 200 are reported with their status, not
+    followed or retried; the next batch still gets its retries."""
+    methods = [(request["method"], request["status"]) for request in run.requests]
+    expect(methods == [("POST", 301), ("POST", 308), ("POST", 500), ("POST", 200)],
+           "requests (method, status): %s", methods)
+    expect([error.get("status") for error in run.errors] == [301, 308], "errors: %s", run.errors)
+    expect(all("host" in error["message"] for error in run.errors), "expected messages that point at the host "
+           "setting, got %s", [error["message"] for error in run.errors])
+    expect(run.stored_events() == ["event_2"], "stored: %s", run.stored_events())
+
+
 @scenario(["W6"], [capture(0), {"op": "flush"}, {"op": "shutdown"}],
           faults=[{"status": 200, "body": "<html>ok</html>"}])
 def unparseable_2xx(run):
@@ -343,8 +359,10 @@ def exit_hook(run):
 # --- Runner ----------------------------------------------------------------------------------------------------
 
 def check_wire(run, api_key):
-    """W1, W2, W4, M1-M3, M5 on every request of every scenario."""
+    """W1, W2, W4, M1-M3, M5 on every request of every scenario, except a GET (a redirect followed: C26 checks it)."""
     for i, request in enumerate(run.requests):
+        if request["method"] == "GET":
+            continue
         headers = request["headers"]
         expect(request["path"] == "/v1/batch", "request %d went to %s (W1)", i, request["path"])
         expect(headers.get("x-api-key") == api_key, "request %d X-Api-Key: %r (W2)", i, headers.get("x-api-key"))
