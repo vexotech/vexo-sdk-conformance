@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `python3 -I run.py` finds server.py
 import server  # noqa: E402
@@ -314,15 +315,17 @@ def no_redirect(run):
     """Each 3xx (301, 302, 303, 307, 308) while the circuit is closed, and a 307 while it is open, each pointing at
     an address that answers GET with 200, is reported with its status, not followed or retried, and doesn't change
     the circuit: the batch after the 308 still gets its retry, and the batch after the second 307 gets a single
-    attempt, because the two 503s before it opened the circuit."""
+    attempt, because the two 503s before it opened the circuit. Each 3xx message points at the host setting."""
     methods = [(request["method"], request["status"]) for request in run.requests]
     expect(methods == [("POST", 301), ("POST", 302), ("POST", 303), ("POST", 307), ("POST", 308), ("POST", 500),
                        ("POST", 200), ("POST", 503), ("POST", 503), ("POST", 307), ("POST", 500)],
            "requests (method, status): %s", methods)
     expect([error.get("status") for error in run.errors] == [301, 302, 303, 307, 308, 503, 307, 500],
            "errors: %s", run.errors)
-    # Without the host the driver was given, so a message that only quotes the request's URL doesn't pass.
-    redirects = [error["message"].replace(run.host, "") for error in run.errors
+    # Without the name of the host the driver was given, so a message that only quotes the request's URL, or its
+    # host:port, doesn't pass.
+    name = urllib.parse.urlsplit(run.host).hostname
+    redirects = [error["message"].replace(name, "") for error in run.errors
                  if 300 <= (error.get("status") or 0) < 400]
     expect(all("host" in message.lower() for message in redirects), "expected messages that point at the host "
            "setting, got %s", redirects)
@@ -464,7 +467,8 @@ def main():
                 print("  driver exit code %s, output:\n%s" % (run.returncode, run.output[-4000:]))
                 for request in run.requests:
                     body = json.dumps(request["body"])
-                    print("  %s %s -> %s %s" % (request["path"], body[:300], request["status"], request["response"]))
+                    print("  %s %s %s -> %s %s" % (request["method"], request["path"], body[:300], request["status"],
+                                                    request["response"]))
         else:
             passed += 1
             print("PASS %-22s %.1fs" % (name, run.seconds), flush=True)

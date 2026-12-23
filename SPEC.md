@@ -24,10 +24,10 @@ There are 61 requirements: W1-W6, M1-M11, A1-A18, C1-C26.
 - **W2.** Every request carries `X-Api-Key: <the app's API key>`, `Content-Type: application/json`, and
   `User-Agent: vexo-<language>/<sdk version>`, for example `vexo-node/0.1.0`. Scenario: every scenario.
 - **W3.** `host` defaults to `https://api.vexo.co`. Whitespace around `host` and a trailing `/` are removed before
-  the path is added. A `host` that isn't an `http` or `https` URL isn't a network error (C7). That is, a `host` whose
-  scheme isn't `http` or `https`, that has no host name, or whose port isn't a number from 0 to 65535
+  the path is added. A `host` that isn't an `http` or `https` URL isn't a network error (C7). Such a `host` is one
+  whose scheme isn't `http` or `https`, that has no host name, or whose port isn't a number from 0 to 65535
   (`api.vexo.co`, `ftp://api.vexo.co`, `http://api.vexo.co:99999`), or one with a user name or password where the
-  SDK's HTTP library refuses those. The SDK rejects it when the client is created or, where it doesn't, reports each
+  SDK's HTTP library can't send those (`fetch()` refuses them; urllib reads them as part of the host name). The SDK rejects it when the client is created or, where it doesn't, reports each
   batch at once, with no retry and no change to the circuit breaker, in a message that names the `host` setting.
   Where the SDK's HTTP library sends a `host` with a port but no host name (`http://:8080`) to the machine the SDK
   runs on, as Go's does, it has a host name, and the SDK sends to it.
