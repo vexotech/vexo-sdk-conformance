@@ -291,7 +291,7 @@ def shutdown_inflight(run):
     expect(len(run.errors) >= 1, "expected the aborted batch reported")
 
 
-@scenario(["C17"], [capture(0), {"op": "sleep", "ms": 500}, {"op": "shutdown"}],
+@scenario(["C17"], [capture(0), {"op": "sleep", "ms": 1500}, {"op": "shutdown"}],
           options={"flushAt": 1, "shutdownTimeoutMs": 1000}, faults=[{"status": 429, "retryAfter": 30}])
 def shutdown_backoff(run):
     """The SDK is waiting out Retry-After: 30 at shutdown: the deadline ends the wait, no retry starts after it, and
@@ -299,6 +299,7 @@ def shutdown_backoff(run):
     expect_requests(run, 1)
     expect(run.step_ms("shutdown") <= 1000 + SLACK * 1000 * 3, "shutdown took %d ms; the deadline is 1000 ms",
            run.step_ms("shutdown"))
+    # Not the last error: a driver may also print what shutdown returns (vexo-go's Close returns the context error).
     expect(any(error.get("status") == 429 for error in run.errors),
            "expected the unsent batch reported with the 429 it got, got %s", run.errors)
 
@@ -403,7 +404,7 @@ def main():
 
     if args.list:
         for spec in SCENARIOS:
-            print("%-22s %-28s %s" % (spec["name"], ",".join(spec["refs"]), spec["doc"]))
+            print("%-22s %-28s %s" % (spec["name"], ",".join(spec["refs"]), " ".join(spec["doc"].split())))
         return 0
     if not args.driver:
         parser.error("--driver is required")

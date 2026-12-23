@@ -152,9 +152,10 @@ The API checks a request in this order and stops at the first failure. `server.p
   dropped; queued messages are kept. Scenario: `queue_full`.
 - **C6.** A batch takes messages in queue order: at most `flushAt` of them, and only as many as fit in one body
   under W5. One message is never split across requests. Scenarios: `batch_size`, `split_5mb`.
-- **C7.** A request that fails before its response headers arrive (a network error, a timeout, or a reply that
-  isn't valid HTTP), or that gets `429` or `5xx`, is retried, up to `maxRetries` retries (`maxRetries + 1`
-  attempts). C25 covers a body that fails after the headers. Scenarios: `retry_same_message_id`, `backoff_5xx`.
+- **C7.** A request that fails with a network error (it fails before its response headers arrive: the connection
+  fails or drops, it times out (C12), or the reply isn't valid HTTP), or that gets `429` or `5xx`, is retried, up
+  to `maxRetries` retries (`maxRetries + 1` attempts). C25 covers a body that fails after the headers. Scenarios:
+  `retry_same_message_id`, `backoff_5xx`.
 - **C8.** The wait before retry `n` (0 for the first retry) is random in `[b/2, b]`, where
   `b = min(1 second x 2^n, 30 seconds)`. Scenario: `backoff_5xx`.
 - **C9.** When a retried `429` or `5xx` response has a `Retry-After` header in seconds, the SDK waits that long
@@ -162,8 +163,8 @@ The API checks a request in this order and stops at the first failure. `server.p
 - **C10.** Any other `4xx` (including `400`, `401`, `406`, and `413`) isn't retried. The SDK reports it with the
   HTTP status and the batch's messages, and moves on to the next batch. Scenarios: `no_retry_on_4xx`,
   `bad_api_key`.
-- **C11.** A batch that still fails after its last retry is reported with the batch's messages, and with the
-  HTTP status when there was a response, except a `2xx` whose body can't be read (C25).
+- **C11.** A batch that still fails after its last retry is reported with the batch's messages and, when that last
+  attempt got a response, its HTTP status, except a `2xx` whose body can't be read (C25).
 - **C12.** Each request is aborted after `timeout`. An SDK whose HTTP client can only bound each network operation
   (connecting, or one read of the response) applies `timeout` to each operation instead, and documents that. A
   timeout counts as a network error (C7), or as C25 says once the response headers have arrived.
@@ -182,7 +183,8 @@ The API checks a request in this order and stops at the first failure. `server.p
   `shutdownTimeout`. At the deadline it aborts the request in flight and ends any backoff wait, including a
   request or wait that the background sender started before `shutdown` was called, starts no new attempt, and
   reports the messages it didn't send. When the deadline ends the wait after an attempt that failed as a whole (a
-  network error, `429`, or `5xx`), the report is the one C11 and C25 give for that attempt. It returns within
+  network error, `429`, or `5xx`), the report is the one C11 and C25 give for that attempt; after a `200` that
+  listed messages in `failed` (C14), it reports those messages without a status. It returns within
   `shutdownTimeout` plus scheduling slack. Calling it again is safe. Scenarios: `shutdown_deadline`,
   `shutdown_inflight`, `shutdown_backoff`.
 - **C18.** After `shutdown`, `capture` and `identify` report the message and drop it.
@@ -201,12 +203,12 @@ The API checks a request in this order and stops at the first failure. `server.p
 - **C24.** Importing or loading the SDK has no side effects beyond defining it: no timers, threads, or exit
   hooks until a client is created.
 - **C25.** Once the response headers arrive, the status decides what happens when the body then breaks off, times
-  out (C12), is aborted at the shutdown deadline (C17), or can't be decompressed (a broken `Content-Encoding`
-  that the SDK's HTTP client decodes):
+  out (C12), is aborted at the shutdown deadline (C17), or has a `Content-Encoding` that the SDK's HTTP client
+  fails to decode:
   - A `2xx` whose body can't be read counts as a network error: its `dropped` and `failed` lists (A15) are lost,
-    so it is retried like any network error (C7, M4). The API stores a resent capture once (A18), and a resent
-    identify merges the same traits again. After the last retry, or at the shutdown deadline (C17), the SDK
-    reports the batch without a status (C11), and the batch counts toward the circuit breaker like any network
-    error (C13). When the last attempt got the `2xx`, the report's message names that status and the report
-    keeps the read error, so a caller can tell it from a request that got no response.
-  - Any other status keeps its meaning (C9, C10, C11, C13), whatever happens to its body.
+    so it is retried like any network error (C7, M4), and it counts as a network error toward the circuit breaker
+    (C13). The API stores a resent capture once (A18) unless its `messageId` is blank, and a resent identify
+    merges the same traits again. After the last retry, or at the shutdown deadline (C17), the SDK reports the
+    batch without a status (C11). When the last attempt got the `2xx`, the report's message names that status and
+    the report keeps the read error, so a caller can tell it from a request that got no response.
+  - Any other status keeps its meaning (C7, C9, C10, C11, C13), whatever happens to its body.
