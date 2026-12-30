@@ -47,6 +47,7 @@ A full run takes about a minute, mostly in the scenarios that wait out backoff d
 | `no_retry_on_4xx` | C10 | A `400` is reported with its status and isn't retried; the next batch goes out normally. |
 | `bad_api_key` | A1, C10 | An unknown API key gets a `401`, which is reported and not retried. |
 | `failed_resend` | M4, A15, C14 | A message the API lists in `failed` is resent alone with the same message ID. |
+| `failed_unmatched` | A15, C14 | Two `failed` entries that name no message of the request (an `index` past its end, and no `index`) are reported at once, in one error with the API's reason and no status; the message the third entry names is resent alone. |
 | `poison_isolated` | M8, M10, C15 | A message the JSON encoder rejects, one with a `NaN` value, and one the API drops are reported; the valid ones are stored and nothing is resent. |
 | `value_encoding` | M7, M11 | A date-time property is sent as `2026-11-07T12:00:00.123Z`, a decimal as a plain decimal string, and an invalid string with U+FFFD (or, from Node and Python, a lone surrogate's escape), and the message isn't dropped. |
 | `split_5mb` | W5, C6, M9 | 100 messages of 60 KB are split into requests under 5 MB; one message over 5 MB is reported and never sent. |
@@ -177,6 +178,7 @@ A fault is a JSON object; `count` repeats it (default 1):
     { "reset": true },
     { "failIndexes": [1] },
     { "dropIndexes": [0] },
+    { "failEntries": [{ "index": 9, "reason": "r" }] },
     {}
   ]
 }
@@ -188,6 +190,8 @@ A fault is a JSON object; `count` repeats it (default 1):
 - `reset`: close the connection without a response.
 - `failIndexes`, `dropIndexes`: handle the request normally, but list these message indexes in `failed` or
   `dropped` instead of storing them.
+- `failEntries`: handle the request normally, then add these entries to `failed` as they are, such as one whose
+  `index` names no message of the request.
 - `{}`: no fault for this request; use it to let one request through between faults.
 
 Each request record has `time` and `respondedAt` (Unix seconds), `method` (`POST`, or `GET` when a client followed a

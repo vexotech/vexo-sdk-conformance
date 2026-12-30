@@ -214,6 +214,20 @@ def failed_resend(run):
     expect_no_errors(run)
 
 
+@scenario(["A15", "C14"], [capture(0), capture(1), capture(2), {"op": "flush"}, {"op": "shutdown"}],
+          faults=[{"failIndexes": [1], "failEntries": [{"index": 3, "reason": "Injected failure naming no message"},
+                                                       {"reason": "Injected failure naming no message"}]}])
+def failed_unmatched(run):
+    """Failed entries that name no message of the request (an index past its end, and none) are reported at once, in
+    one error with the API's reason and no status; the message the other entry names is resent alone."""
+    expect_requests(run, 2)
+    expect(run.batch(1) == [run.batch(0)[1]], "expected only the failed message resent, got %s", run.batch(1))
+    expect(sorted(run.stored_events()) == ["event_0", "event_1", "event_2"], "stored: %s", run.stored_events())
+    expect(len(run.errors) == 1 and run.errors[0].get("status") is None
+           and "Injected failure naming no message" in run.errors[0]["message"],
+           "expected one error with the API's reason and no status, got %s", run.errors)
+
+
 @scenario(["M8", "M10", "C15"], [
     capture(0, event="valid_a"),
     capture(1, event="poison", poison=True),

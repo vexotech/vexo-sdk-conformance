@@ -185,7 +185,9 @@ The API checks a request in this order and stops at the first failure. `server.p
   Scenario: `circuit_breaker`.
 - **C14.** After a `200`, the SDK resends only the messages listed in `failed` (same `messageId` and body), with
   the backoff of C8, counting toward the same `maxRetries`. When the retries run out, it reports them with the
-  API's reason. Scenario: `failed_resend`.
+  API's reason. A `failed` entry whose `index` is missing or names no message of the request (negative, or past its
+  end) can't be resent: the SDK reports it at once, with the API's reason and no status, the same way, and resends
+  the others as usual; it never resends a message in its place. Scenarios: `failed_resend`, `failed_unmatched`.
 - **C15.** The SDK reports the messages listed in `dropped`, with the API's reason, and never resends them.
   Scenario: `poison_isolated`.
 - **C16.** `flush` sends everything queued when it's called and returns (or its promise resolves) when that's

@@ -107,6 +107,15 @@ class MockApiTest(unittest.TestCase):
         self.assertEqual(state["requests"][0]["headers"]["x-api-key"], KEY)
         self.assertEqual(state["pendingFaults"], 0)
 
+    def test_fail_entries_are_added_to_failed_as_they_are(self):
+        entries = [{"index": 9, "reason": "r"}, {"reason": "no index"}]
+        self.post("/_control/faults", {"faults": [{"failIndexes": [0], "failEntries": entries}]})
+        batch = {"batch": [{"distinctId": "u", "event": "a"}, {"distinctId": "u", "event": "b"}]}
+        data = self.post("/v1/batch", batch)[2]["data"]
+        failed = [{"index": 0, "reason": server.RETRY_REASON}] + entries
+        self.assertEqual(data, {"accepted": 1, "dropped": [], "failed": failed})
+        self.assertEqual([m["event"] for m in self.state()["stored"]], ["b"])
+
     def test_a_redirect_fault_sends_location_and_a_get_is_answered_and_recorded(self):
         self.post("/_control/faults", {"faults": [{"status": 301, "location": "/v1/batch"},
                                                   {"status": 308, "location": "/v1/batch"}]})

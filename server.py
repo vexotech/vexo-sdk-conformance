@@ -9,7 +9,8 @@ and injects faults on demand:
     POST /_control/faults  {"faults": [{"status": 429, "retryAfter": 2}, {"status": 500, "count": 2},
                                        {"status": 200, "body": "<html>ok</html>"}, {"delayMs": 5000},
                                        {"status": 301, "location": "/v1/batch"},
-                                       {"reset": true}, {"failIndexes": [1]}, {"dropIndexes": [0]}, {}]}
+                                       {"reset": true}, {"failIndexes": [1]}, {"dropIndexes": [0]},
+                                       {"failEntries": [{"index": 9, "reason": "r"}]}, {}]}
     GET  /v1/...           200, as if it delivered the batch: what a client that follows a 301, 302, or 303 sends
     GET  /_control/state   {"requests": [...], "stored": [...], "pendingFaults": N}
     POST /_control/reset   forget requests, stored messages, faults, and the rate-limit window
@@ -252,7 +253,10 @@ class MockApi:
                 failed.append({"index": index, "reason": RETRY_REASON})
             else:
                 self._store(parsed)
-        return {"accepted": len(messages) - len(dropped) - len(failed), "dropped": dropped, "failed": failed}
+        accepted = len(messages) - len(dropped) - len(failed)
+        # Entries that name no message of the request, as a broken API might send: they store and drop nothing.
+        failed.extend(fault.get("failEntries", ()))
+        return {"accepted": accepted, "dropped": dropped, "failed": failed}
 
     def _check_rate_limit(self):
         # ponytail: one window for the one API key; per-key windows if the mock ever serves several apps.
