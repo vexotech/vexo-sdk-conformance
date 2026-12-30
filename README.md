@@ -47,7 +47,7 @@ A full run takes about a minute, mostly in the scenarios that wait out backoff d
 | `no_retry_on_4xx` | C10 | A `400` is reported with its status and isn't retried; the next batch goes out normally. |
 | `bad_api_key` | A1, C10 | An unknown API key gets a `401`, which is reported and not retried. |
 | `failed_resend` | M4, A15, C14 | A message the API lists in `failed` is resent alone with the same message ID. |
-| `failed_unmatched` | A15, C14 | Two `failed` entries that name no message of the request (an `index` past its end, and no `index`) are reported at once, in one error with the API's reason and no status; the message the third entry names is resent alone. |
+| `failed_unmatched` | A15, C14 | `failed` entries that name no message of the request (an `index` past its end, a negative one, one that isn't an integer, and no `index`) are reported at once, in one error with the API's reason and no status; the message the other entry names is resent alone. |
 | `poison_isolated` | M8, M10, C15 | A message the JSON encoder rejects, one with a `NaN` value, and one the API drops are reported; the valid ones are stored and nothing is resent. |
 | `value_encoding` | M7, M11 | A date-time property is sent as `2026-11-07T12:00:00.123Z`, a decimal as a plain decimal string, and an invalid string with U+FFFD (or, from Node and Python, a lone surrogate's escape), and the message isn't dropped. |
 | `split_5mb` | W5, C6, M9 | 100 messages of 60 KB are split into requests under 5 MB; one message over 5 MB is reported and never sent. |

@@ -37,10 +37,11 @@ There are 62 requirements: W1-W6, M1-M11, A1-A18, C1-C27.
 - **W4.** A request holds at most 500 messages. Scenario: every scenario.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
 - **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15 and reads `dropped` and
-  `failed` from its `data`; a `data` that isn't an object, or a `dropped` or `failed` that isn't a list, counts as
-  nothing dropped or failed, and an entry of either list that isn't an object names no message (C14). The API
-  always sends both as lists, so these cover a malformed response, not a normal one. A `2xx` whose body is read to
-  its end but isn't the envelope is covered by C27; one whose body can't be read to its end, by C25.
+  `failed` from its `data`; a `data` that isn't an object counts as nothing dropped or failed, a `dropped` or
+  `failed` that isn't a list counts as an empty list, and an entry of either list that isn't an object names no
+  message (C14, C15). The API always sends both as lists, so these cover a malformed response, not a normal one. A
+  `2xx` whose body is read to its end but isn't the envelope is covered by C27; one whose body can't be read to
+  its end, by C25.
 
 ## Messages (M)
 
@@ -187,11 +188,13 @@ The API checks a request in this order and stops at the first failure. `server.p
   Scenario: `circuit_breaker`.
 - **C14.** After a `200`, the SDK resends only the messages listed in `failed` (same `messageId` and body), with
   the backoff of C8, counting toward the same `maxRetries`. When the retries run out, it reports them with the
-  API's reason. A `failed` entry whose `index` is missing or names no message of the request (negative, or past its
-  end) can't be resent: the SDK reports it at once, with the API's reason and no status, the same way, and resends
-  the others as usual; it never resends a message in its place. Scenarios: `failed_resend`, `failed_unmatched`.
-- **C15.** The SDK reports the messages listed in `dropped`, with the API's reason, and never resends them.
-  Scenario: `poison_isolated`.
+  API's reason. A `failed` entry whose `index` is missing, isn't an integer, or names no message of the request
+  (negative, or past its end) can't be resent: the SDK reports such entries at once, in one report with the first
+  one's reason and no status, and resends the others as usual; it never resends a message in its place. An `index`
+  written with a fraction or an exponent (`1.0`, `1e0`) may be read either way; the API never sends one.
+  Scenarios: `failed_resend`, `failed_unmatched`.
+- **C15.** The SDK reports the messages listed in `dropped`, with the API's reason, and never resends them. An
+  entry that names no message (as C14 says) is reported too, with its reason. Scenario: `poison_isolated`.
 - **C16.** `flush` sends everything queued when it's called and returns (or its promise resolves) when that's
   done. Failures are reported, not thrown. Scenario: `basic`.
 - **C17.** `shutdown` (or `close`) stops the interval timer and sends everything queued, giving up at
@@ -209,11 +212,11 @@ The API checks a request in this order and stops at the first failure. `server.p
   and document `defer client.Close()` instead).
 - **C20.** The client is safe for concurrent callers. Where the runtime forks workers (gunicorn `--preload`,
   Celery prefork, Puma, Unicorn), the child starts its own sender after the fork.
-- **C21.** Error reports carry the affected messages and the HTTP status when C10, C11, or C26 gives one, or the
-  API's reason per message (C14, C15). An error callback that throws, raises, or returns a promise that rejects
-  doesn't stop sending or reach the caller of any SDK call: the SDK catches it, logs it with its stack or traceback,
-  and goes on. Where the language's convention is not to catch such a failure (a Go panic; a Python `SystemExit` or
-  `KeyboardInterrupt`), the SDK lets it through, and its README says what then happens.
+- **C21.** Error reports carry the affected messages and the HTTP status when C10, C11, C26, or C27 gives one, or
+  the API's reason per message (C14, C15). An error callback that throws, raises, or returns a promise that
+  rejects doesn't stop sending or reach the caller of any SDK call: the SDK catches it, logs it with its stack or
+  traceback, and goes on. Where the language's convention is not to catch such a failure (a Go panic; a Python
+  `SystemExit` or `KeyboardInterrupt`), the SDK lets it through, and its README says what then happens.
 - **C22.** Where the normal deployment has no long-lived process (PHP requests, serverless functions, edge
   runtimes), the README shows how to flush per request. The interval timer can be turned off there (C4).
 - **C23.** The SDK has no runtime dependencies unless the language lacks a standard HTTP client or JSON
