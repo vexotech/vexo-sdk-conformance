@@ -38,9 +38,9 @@ There are 62 requirements: W1-W6, M1-M11, A1-A18, C1-C27.
 - **W5.** A request body is at most 5,242,880 bytes (5 MiB), measured as the bytes sent. Scenario: `split_5mb`.
 - **W6.** On a `2xx` status the SDK parses the response body as the envelope in A15 and reads `dropped` and
   `failed` from its `data`; a `data` that isn't an object, or a `dropped` or `failed` that isn't a list, counts as
-  nothing dropped or failed, and an entry of either list that isn't an object names no message (C14). A `2xx`
-  whose body is read to its end but isn't the envelope is covered by C27; one whose body can't be read to its end,
-  by C25.
+  nothing dropped or failed, and an entry of either list that isn't an object names no message (C14). The API
+  always sends both as lists, so these cover a malformed response, not a normal one. A `2xx` whose body is read to
+  its end but isn't the envelope is covered by C27; one whose body can't be read to its end, by C25.
 
 ## Messages (M)
 
